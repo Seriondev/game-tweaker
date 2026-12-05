@@ -20,6 +20,77 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.2.1"
+
+      - name: Tulis file setup Gradle
+        run: |
+          cat > settings.gradle << 'EOF'
+          pluginManagement {
+              repositories {
+                  maven { url = 'https://maven.fabricmc.net/' }
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          rootProject.name = 'vizkotweaks'
+          EOF
+
+          cat > gradle.properties << 'EOF'
+          org.gradle.jvmargs=-Xmx2G
+          org.gradle.parallel=true
+          minecraft_version=1.21.10
+          yarn_mappings=1.21.10+build.2
+          loader_version=0.18.1
+          loom_version=1.14-SNAPSHOT
+          fabric_version=0.138.3+1.21.10
+          mod_version=1.0.0
+          archives_base_name=vizko-tweaks
+          EOF
+
+          cat > build.gradle << 'EOF'
+          plugins {
+              id 'fabric-loom' version "${loom_version}"
+          }
+
+          version = project.mod_version
+
+          base {
+              archivesName = project.archives_base_name
+          }
+
+          repositories {
+          }
+
+          loom {
+              splitEnvironmentSourceSets()
+              mods {
+                  "vizkotweaks" {
+                      sourceSet sourceSets.main
+                      sourceSet sourceSets.client
+                  }
+              }
+          }
+
+          dependencies {
+              minecraft "com.mojang:minecraft:${project.minecraft_version}"
+              mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+              modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+              modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+          }
+
+          tasks.withType(JavaCompile).configureEach {
+              it.options.release = 21
+          }
+
+          java {
+              sourceCompatibility = JavaVersion.VERSION_21
+              targetCompatibility = JavaVersion.VERSION_21
+          }
+          EOF
+
       - name: Tulis file kode mod
         run: |
           mkdir -p src/client/java/com/vizko/tweaks/mixin
@@ -87,21 +158,21 @@ jobs:
           public class TweakConfig {
               public static boolean fullbright = false;
               public static boolean widescreen = false;
-              public static float widescreenScale = 1.3f;   // 1.0 - 2.0
+              public static float widescreenScale = 1.3f;
               public static boolean showFps = true;
               public static boolean weatherChanger = false;
-              public static int weatherType = 0;            // 0 cerah, 1 hujan, 2 badai
+              public static int weatherType = 0;
               public static boolean timeChanger = false;
-              public static long customTime = 6000;         // 0 - 24000
-              public static int renderDistance = 12;        // 2 - 32
+              public static long customTime = 6000;
+              public static int renderDistance = 12;
               public static boolean fogEnabled = false;
-              public static int fogChunks = 1;              // 1 - 32 chunk
+              public static int fogChunks = 1;
 
               public static boolean lowRes = false;
-              public static float renderScale = 0.5f;       // 0.25 - 1.0
+              public static float renderScale = 0.5f;
 
               public static boolean invRescale = false;
-              public static float invScale = 1.0f;          // 0.5 - 2.0
+              public static float invScale = 1.0f;
           }
           EOF
 
@@ -148,7 +219,6 @@ jobs:
                       applyTweaks(client);
                   });
 
-                  // FPS di HUD
                   HudRenderCallback.EVENT.register((ctx, tickCounter) -> {
                       if (!TweakConfig.showFps) return;
                       MinecraftClient mc = MinecraftClient.getInstance();
@@ -216,7 +286,6 @@ jobs:
           @Mixin(World.class)
           public class WorldMixin {
 
-              // Waktu (hanya world client, server tidak disentuh)
               @Inject(method = "getTimeOfDay", at = @At("RETURN"), cancellable = true, require = 0)
               private void vizko$time(CallbackInfoReturnable<Long> cir) {
                   if (TweakConfig.timeChanger && (Object) this instanceof ClientWorld) {
@@ -231,7 +300,6 @@ jobs:
                   }
               }
 
-              // Cuaca
               @Inject(method = "getRainGradient", at = @At("RETURN"), cancellable = true, require = 0)
               private void vizko$rain(float delta, CallbackInfoReturnable<Float> cir) {
                   if (TweakConfig.weatherChanger && (Object) this instanceof ClientWorld) {
@@ -262,7 +330,6 @@ jobs:
           })
           public class FogMixin {
 
-              // Parameter viewDistance (dalam chunk) dipaksa jadi jarak fog pilihan
               @ModifyVariable(method = "applyFog", at = @At("HEAD"), argsOnly = true, ordinal = 0, require = 0)
               private int vizko$fogDistance(int viewDistance) {
                   if (TweakConfig.fogEnabled) {
@@ -287,7 +354,6 @@ jobs:
           @Mixin(GameRenderer.class)
           public class ProjectionMixin {
 
-              // Widescreen: lebarkan sumbu X proyeksi
               @Inject(method = "getBasicProjectionMatrix", at = @At("RETURN"), cancellable = true, require = 0)
               private void vizko$widescreen(float fov, CallbackInfoReturnable<Matrix4f> cir) {
                   if (TweakConfig.widescreen && TweakConfig.widescreenScale > 0.01f) {
@@ -401,8 +467,6 @@ jobs:
               private static final int TEXT = 0xFFFFFFFF;
               private static final int BW = 76;
 
-              // 0 Fullbright, 1 Widescreen, 2 FPS, 3 Weather, 4 Time,
-              // 5 Render Distance, 6 Fog, 7 Render Scale, 8 Inventory GUI
               private final String[] labels = {
                       "Fullbright", "Widescreen", "FPS Counter",
                       "Weather Changer", "Time Changer", "Render Distance", "Fog",
@@ -596,9 +660,7 @@ jobs:
           EOF
 
       - name: Build dengan Gradle
-        run: |
-          chmod +x ./gradlew
-          ./gradlew build --no-daemon
+        run: gradle build --no-daemon
 
       - name: Upload file jar
         uses: actions/upload-artifact@v4
