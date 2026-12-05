@@ -1,0 +1,608 @@
+name: Build Mod
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Tulis file kode mod
+        run: |
+          mkdir -p src/client/java/com/vizko/tweaks/mixin
+          mkdir -p src/main/resources
+
+          cat > src/main/resources/fabric.mod.json << 'EOF'
+          {
+            "schemaVersion": 1,
+            "id": "vizkotweaks",
+            "version": "1.0.0",
+            "name": "Vizko Tweaks",
+            "environment": "client",
+            "entrypoints": {
+              "client": ["com.vizko.tweaks.VizkoTweaksClient"]
+            },
+            "mixins": [
+              { "config": "vizkotweaks.client.mixins.json", "environment": "client" },
+              { "config": "vizkotweaks.extra.mixins.json", "environment": "client" }
+            ],
+            "depends": {
+              "fabricloader": ">=0.16.0",
+              "minecraft": "~1.21.10",
+              "java": ">=21",
+              "fabric-api": "*"
+            }
+          }
+          EOF
+
+          cat > src/main/resources/vizkotweaks.client.mixins.json << 'EOF'
+          {
+            "required": true,
+            "minVersion": "0.8",
+            "package": "com.vizko.tweaks.mixin",
+            "compatibilityLevel": "JAVA_21",
+            "client": [
+              "WindowMixin",
+              "HandledScreenMixin",
+              "WorldMixin"
+            ],
+            "injectors": {
+              "defaultRequire": 1
+            }
+          }
+          EOF
+
+          cat > src/main/resources/vizkotweaks.extra.mixins.json << 'EOF'
+          {
+            "required": false,
+            "minVersion": "0.8",
+            "package": "com.vizko.tweaks.mixin",
+            "compatibilityLevel": "JAVA_21",
+            "client": [
+              "FogMixin",
+              "ProjectionMixin"
+            ],
+            "injectors": {
+              "defaultRequire": 0
+            }
+          }
+          EOF
+
+          cat > src/client/java/com/vizko/tweaks/TweakConfig.java << 'EOF'
+          package com.vizko.tweaks;
+
+          public class TweakConfig {
+              public static boolean fullbright = false;
+              public static boolean widescreen = false;
+              public static float widescreenScale = 1.3f;   // 1.0 - 2.0
+              public static boolean showFps = true;
+              public static boolean weatherChanger = false;
+              public static int weatherType = 0;            // 0 cerah, 1 hujan, 2 badai
+              public static boolean timeChanger = false;
+              public static long customTime = 6000;         // 0 - 24000
+              public static int renderDistance = 12;        // 2 - 32
+              public static boolean fogEnabled = false;
+              public static int fogChunks = 1;              // 1 - 32 chunk
+
+              public static boolean lowRes = false;
+              public static float renderScale = 0.5f;       // 0.25 - 1.0
+
+              public static boolean invRescale = false;
+              public static float invScale = 1.0f;          // 0.5 - 2.0
+          }
+          EOF
+
+          cat > src/client/java/com/vizko/tweaks/VizkoTweaksClient.java << 'EOF'
+          package com.vizko.tweaks;
+
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+          import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+          import net.minecraft.client.MinecraftClient;
+          import net.minecraft.client.option.KeyBinding;
+          import net.minecraft.client.util.InputUtil;
+          import net.minecraft.entity.effect.StatusEffectInstance;
+          import net.minecraft.entity.effect.StatusEffects;
+          import net.minecraft.util.Identifier;
+          import org.lwjgl.glfw.GLFW;
+
+          public class VizkoTweaksClient implements ClientModInitializer {
+
+              private static KeyBinding openMenuKey;
+
+              @Override
+              @SuppressWarnings("deprecation")
+              public void onInitializeClient() {
+                  KeyBinding.Category category = KeyBinding.Category.create(
+                          Identifier.of("vizkotweaks", "main"));
+
+                  openMenuKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                          "key.vizkotweaks.menu",
+                          InputUtil.Type.KEYSYM,
+                          GLFW.GLFW_KEY_RIGHT_SHIFT,
+                          category
+                  ));
+
+                  ClientTickEvents.END_CLIENT_TICK.register(client -> {
+                      while (openMenuKey.wasPressed()) {
+                          if (client.currentScreen == null) {
+                              client.setScreen(new TweakScreen());
+                          } else if (client.currentScreen instanceof TweakScreen) {
+                              client.setScreen(null);
+                          }
+                      }
+                      applyTweaks(client);
+                  });
+
+                  // FPS di HUD
+                  HudRenderCallback.EVENT.register((ctx, tickCounter) -> {
+                      if (!TweakConfig.showFps) return;
+                      MinecraftClient mc = MinecraftClient.getInstance();
+                      if (mc.options.hudHidden) return;
+                      ctx.drawTextWithShadow(mc.textRenderer,
+                              "FPS: " + mc.getCurrentFps(), 4, 4, 0xFF55FF55);
+                  });
+              }
+
+              private void applyTweaks(MinecraftClient client) {
+                  if (client.player == null) return;
+
+                  if (TweakConfig.fullbright) {
+                      client.player.addStatusEffect(new StatusEffectInstance(
+                              StatusEffects.NIGHT_VISION, 400, 0, false, false, false));
+                  }
+
+                  if (client.options.getViewDistance().getValue() != TweakConfig.renderDistance) {
+                      client.options.getViewDistance().setValue(TweakConfig.renderDistance);
+                  }
+              }
+          }
+          EOF
+
+          cat > src/client/java/com/vizko/tweaks/mixin/WindowMixin.java << 'EOF'
+          package com.vizko.tweaks.mixin;
+
+          import com.vizko.tweaks.TweakConfig;
+          import net.minecraft.client.util.Window;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+          @Mixin(Window.class)
+          public class WindowMixin {
+
+              @Inject(method = "getFramebufferWidth", at = @At("RETURN"), cancellable = true)
+              private void vizko$scaleWidth(CallbackInfoReturnable<Integer> cir) {
+                  if (TweakConfig.lowRes) {
+                      cir.setReturnValue(Math.max(1, (int) (cir.getReturnValue() * TweakConfig.renderScale)));
+                  }
+              }
+
+              @Inject(method = "getFramebufferHeight", at = @At("RETURN"), cancellable = true)
+              private void vizko$scaleHeight(CallbackInfoReturnable<Integer> cir) {
+                  if (TweakConfig.lowRes) {
+                      cir.setReturnValue(Math.max(1, (int) (cir.getReturnValue() * TweakConfig.renderScale)));
+                  }
+              }
+          }
+          EOF
+
+          cat > src/client/java/com/vizko/tweaks/mixin/WorldMixin.java << 'EOF'
+          package com.vizko.tweaks.mixin;
+
+          import com.vizko.tweaks.TweakConfig;
+          import net.minecraft.client.world.ClientWorld;
+          import net.minecraft.world.World;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+          @Mixin(World.class)
+          public class WorldMixin {
+
+              // Waktu (hanya world client, server tidak disentuh)
+              @Inject(method = "getTimeOfDay", at = @At("RETURN"), cancellable = true, require = 0)
+              private void vizko$time(CallbackInfoReturnable<Long> cir) {
+                  if (TweakConfig.timeChanger && (Object) this instanceof ClientWorld) {
+                      cir.setReturnValue(TweakConfig.customTime);
+                  }
+              }
+
+              @Inject(method = "getLunarTime", at = @At("RETURN"), cancellable = true, require = 0)
+              private void vizko$lunar(CallbackInfoReturnable<Long> cir) {
+                  if (TweakConfig.timeChanger && (Object) this instanceof ClientWorld) {
+                      cir.setReturnValue(TweakConfig.customTime);
+                  }
+              }
+
+              // Cuaca
+              @Inject(method = "getRainGradient", at = @At("RETURN"), cancellable = true, require = 0)
+              private void vizko$rain(float delta, CallbackInfoReturnable<Float> cir) {
+                  if (TweakConfig.weatherChanger && (Object) this instanceof ClientWorld) {
+                      cir.setReturnValue(TweakConfig.weatherType == 0 ? 0f : 1f);
+                  }
+              }
+
+              @Inject(method = "getThunderGradient", at = @At("RETURN"), cancellable = true, require = 0)
+              private void vizko$thunder(float delta, CallbackInfoReturnable<Float> cir) {
+                  if (TweakConfig.weatherChanger && (Object) this instanceof ClientWorld) {
+                      cir.setReturnValue(TweakConfig.weatherType == 2 ? 1f : 0f);
+                  }
+              }
+          }
+          EOF
+
+          cat > src/client/java/com/vizko/tweaks/mixin/FogMixin.java << 'EOF'
+          package com.vizko.tweaks.mixin;
+
+          import com.vizko.tweaks.TweakConfig;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.ModifyVariable;
+
+          @Mixin(targets = {
+                  "net.minecraft.client.render.fog.FogRenderer",
+                  "net.minecraft.client.render.FogRenderer"
+          })
+          public class FogMixin {
+
+              // Parameter viewDistance (dalam chunk) dipaksa jadi jarak fog pilihan
+              @ModifyVariable(method = "applyFog", at = @At("HEAD"), argsOnly = true, ordinal = 0, require = 0)
+              private int vizko$fogDistance(int viewDistance) {
+                  if (TweakConfig.fogEnabled) {
+                      return Math.max(1, Math.min(viewDistance, TweakConfig.fogChunks));
+                  }
+                  return viewDistance;
+              }
+          }
+          EOF
+
+          cat > src/client/java/com/vizko/tweaks/mixin/ProjectionMixin.java << 'EOF'
+          package com.vizko.tweaks.mixin;
+
+          import com.vizko.tweaks.TweakConfig;
+          import net.minecraft.client.render.GameRenderer;
+          import org.joml.Matrix4f;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+          @Mixin(GameRenderer.class)
+          public class ProjectionMixin {
+
+              // Widescreen: lebarkan sumbu X proyeksi
+              @Inject(method = "getBasicProjectionMatrix", at = @At("RETURN"), cancellable = true, require = 0)
+              private void vizko$widescreen(float fov, CallbackInfoReturnable<Matrix4f> cir) {
+                  if (TweakConfig.widescreen && TweakConfig.widescreenScale > 0.01f) {
+                      Matrix4f m = new Matrix4f(cir.getReturnValue());
+                      m.scaleLocal(1.0f / TweakConfig.widescreenScale, 1.0f, 1.0f);
+                      cir.setReturnValue(m);
+                  }
+              }
+          }
+          EOF
+
+          cat > src/client/java/com/vizko/tweaks/mixin/HandledScreenMixin.java << 'EOF'
+          package com.vizko.tweaks.mixin;
+
+          import com.vizko.tweaks.TweakConfig;
+          import net.minecraft.client.MinecraftClient;
+          import net.minecraft.client.gui.DrawContext;
+          import net.minecraft.client.gui.Click;
+          import net.minecraft.client.gui.screen.ingame.HandledScreen;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.ModifyVariable;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+          @Mixin(HandledScreen.class)
+          public class HandledScreenMixin {
+
+              private static boolean vizko$active() {
+                  return TweakConfig.invRescale && Math.abs(TweakConfig.invScale - 1.0f) > 0.001f;
+              }
+
+              private static float vizko$cx() {
+                  return MinecraftClient.getInstance().getWindow().getScaledWidth() / 2f;
+              }
+
+              private static float vizko$cy() {
+                  return MinecraftClient.getInstance().getWindow().getScaledHeight() / 2f;
+              }
+
+              private static double vizko$mx(double m) {
+                  return (m - vizko$cx()) / TweakConfig.invScale + vizko$cx();
+              }
+
+              private static double vizko$my(double m) {
+                  return (m - vizko$cy()) / TweakConfig.invScale + vizko$cy();
+              }
+
+              @Inject(method = "render", at = @At("HEAD"))
+              private void vizko$pushScale(DrawContext ctx, int mouseX, int mouseY, float delta, CallbackInfo ci) {
+                  if (!vizko$active()) return;
+                  ctx.getMatrices().pushMatrix();
+                  ctx.getMatrices().translate(vizko$cx(), vizko$cy());
+                  ctx.getMatrices().scale(TweakConfig.invScale, TweakConfig.invScale);
+                  ctx.getMatrices().translate(-vizko$cx(), -vizko$cy());
+              }
+
+              @Inject(method = "render", at = @At("TAIL"))
+              private void vizko$popScale(DrawContext ctx, int mouseX, int mouseY, float delta, CallbackInfo ci) {
+                  if (!vizko$active()) return;
+                  ctx.getMatrices().popMatrix();
+              }
+
+              @ModifyVariable(method = "render", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+              private int vizko$renderMouseX(int mouseX) {
+                  return vizko$active() ? (int) vizko$mx(mouseX) : mouseX;
+              }
+
+              @ModifyVariable(method = "render", at = @At("HEAD"), argsOnly = true, ordinal = 1)
+              private int vizko$renderMouseY(int mouseY) {
+                  return vizko$active() ? (int) vizko$my(mouseY) : mouseY;
+              }
+
+              @ModifyVariable(method = "mouseClicked", at = @At("HEAD"), argsOnly = true)
+              private Click vizko$click(Click click) {
+                  if (!vizko$active()) return click;
+                  return new Click(vizko$mx(click.x()), vizko$my(click.y()), click.buttonInfo());
+              }
+
+              @ModifyVariable(method = "mouseReleased", at = @At("HEAD"), argsOnly = true)
+              private Click vizko$release(Click click) {
+                  if (!vizko$active()) return click;
+                  return new Click(vizko$mx(click.x()), vizko$my(click.y()), click.buttonInfo());
+              }
+
+              @ModifyVariable(method = "mouseDragged", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+              private Click vizko$drag(Click click) {
+                  if (!vizko$active()) return click;
+                  return new Click(vizko$mx(click.x()), vizko$my(click.y()), click.buttonInfo());
+              }
+          }
+          EOF
+
+          cat > src/client/java/com/vizko/tweaks/TweakScreen.java << 'EOF'
+          package com.vizko.tweaks;
+
+          import net.minecraft.client.MinecraftClient;
+          import net.minecraft.client.gui.Click;
+          import net.minecraft.client.gui.DrawContext;
+          import net.minecraft.client.gui.screen.Screen;
+          import net.minecraft.text.Text;
+
+          public class TweakScreen extends Screen {
+
+              private static final int PANEL_W = 210;
+              private static final int ROW_H = 18;
+              private static final int PANEL_BG = 0xEE111111;
+              private static final int BORDER = 0xFF1E7A1E;
+              private static final int GREEN = 0xFF2E9E2E;
+              private static final int GREEN_DARK = 0xFF1F6B1F;
+              private static final int TEXT = 0xFFFFFFFF;
+              private static final int BW = 76;
+
+              // 0 Fullbright, 1 Widescreen, 2 FPS, 3 Weather, 4 Time,
+              // 5 Render Distance, 6 Fog, 7 Render Scale, 8 Inventory GUI
+              private final String[] labels = {
+                      "Fullbright", "Widescreen", "FPS Counter",
+                      "Weather Changer", "Time Changer", "Render Distance", "Fog",
+                      "Render Scale", "Inventory GUI"
+              };
+
+              private int panelX, panelY, panelH;
+              private int draggingRow = -1;
+
+              public TweakScreen() {
+                  super(Text.literal("Vizko Tweaks"));
+              }
+
+              private int bx() { return panelX + PANEL_W - 84; }
+
+              @Override
+              protected void init() {
+                  panelH = 30 + labels.length * ROW_H + 24;
+                  panelX = width / 2 - PANEL_W / 2;
+                  panelY = height / 2 - panelH / 2;
+              }
+
+              @Override
+              public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
+                  ctx.fill(panelX, panelY, panelX + PANEL_W, panelY + panelH, PANEL_BG);
+                  ctx.drawBorder(panelX, panelY, PANEL_W, panelH, BORDER);
+
+                  ctx.fill(panelX + 6, panelY + 6, panelX + 100, panelY + 20, GREEN);
+                  ctx.drawTextWithShadow(textRenderer, "Vizko Vico", panelX + 10, panelY + 10, TEXT);
+
+                  int y = panelY + 26;
+                  for (int i = 0; i < labels.length; i++) {
+                      drawRow(ctx, i, y, mouseX, mouseY);
+                      y += ROW_H;
+                  }
+
+                  int fps = MinecraftClient.getInstance().getCurrentFps();
+                  ctx.drawCenteredTextWithShadow(textRenderer,
+                          "Live FPS: (" + fps + ")", width / 2, panelY + panelH - 14, TEXT);
+
+                  super.render(ctx, mouseX, mouseY, delta);
+              }
+
+              private void drawRow(DrawContext ctx, int idx, int y, int mx, int my) {
+                  int x = panelX + 8;
+
+                  ctx.fill(x, y + 4, x + 9, y + 13, 0xFF333333);
+                  if (isOn(idx)) ctx.fill(x + 2, y + 6, x + 7, y + 11, GREEN);
+
+                  ctx.drawTextWithShadow(textRenderer, labels[idx], x + 14, y + 5, TEXT);
+
+                  int bx = bx();
+                  if (isSlider(idx)) {
+                      ctx.fill(bx, y + 2, bx + BW, y + 15, 0xFF222222);
+                      float pct = Math.max(0f, Math.min(1f, sliderPercent(idx)));
+                      ctx.fill(bx, y + 2, bx + (int) (BW * pct), y + 15, GREEN_DARK);
+                      ctx.fill(bx + (int) (BW * pct) - 1, y + 2, bx + (int) (BW * pct) + 1, y + 15, GREEN);
+                      ctx.drawCenteredTextWithShadow(textRenderer, sliderValueText(idx), bx + BW / 2, y + 5, TEXT);
+                  } else if (idx == 3) {
+                      boolean hover = mx >= bx && mx <= bx + BW && my >= y && my <= y + ROW_H;
+                      ctx.fill(bx, y + 2, bx + BW, y + 15, hover ? GREEN : GREEN_DARK);
+                      ctx.drawCenteredTextWithShadow(textRenderer, weatherName(), bx + BW / 2, y + 5, TEXT);
+                  }
+              }
+
+              private boolean isSlider(int idx) {
+                  return idx == 1 || idx == 4 || idx == 5 || idx == 6 || idx == 7 || idx == 8;
+              }
+
+              private float sliderPercent(int idx) {
+                  return switch (idx) {
+                      case 1 -> TweakConfig.widescreenScale - 1.0f;
+                      case 4 -> TweakConfig.customTime / 24000f;
+                      case 5 -> (TweakConfig.renderDistance - 2) / 30f;
+                      case 6 -> (TweakConfig.fogChunks - 1) / 31f;
+                      case 7 -> (TweakConfig.renderScale - 0.25f) / 0.75f;
+                      case 8 -> (TweakConfig.invScale - 0.5f) / 1.5f;
+                      default -> 0f;
+                  };
+              }
+
+              private String sliderValueText(int idx) {
+                  return switch (idx) {
+                      case 1 -> String.format("%.1f", TweakConfig.widescreenScale);
+                      case 4 -> String.valueOf(TweakConfig.customTime);
+                      case 5 -> TweakConfig.renderDistance + " chunk";
+                      case 6 -> TweakConfig.fogChunks + " chunk";
+                      case 7 -> String.format("%.2fx", TweakConfig.renderScale);
+                      case 8 -> String.format("%.2fx", TweakConfig.invScale);
+                      default -> "";
+                  };
+              }
+
+              private void setSliderFromMouse(int idx, double mx) {
+                  float pct = (float) Math.max(0, Math.min(1, (mx - bx()) / BW));
+                  switch (idx) {
+                      case 1 -> TweakConfig.widescreenScale = Math.round((1.0f + pct) * 10f) / 10f;
+                      case 4 -> TweakConfig.customTime = (long) (pct * 24000);
+                      case 5 -> TweakConfig.renderDistance = 2 + Math.round(pct * 30);
+                      case 6 -> TweakConfig.fogChunks = 1 + Math.round(pct * 31);
+                      case 7 -> TweakConfig.renderScale = Math.round((0.25f + pct * 0.75f) * 20f) / 20f;
+                      case 8 -> TweakConfig.invScale = Math.round((0.5f + pct * 1.5f) * 20f) / 20f;
+                  }
+              }
+
+              private String weatherName() {
+                  return switch (TweakConfig.weatherType) {
+                      case 1 -> "Hujan";
+                      case 2 -> "Badai";
+                      default -> "Cerah";
+                  };
+              }
+
+              private boolean isOn(int idx) {
+                  return switch (idx) {
+                      case 0 -> TweakConfig.fullbright;
+                      case 1 -> TweakConfig.widescreen;
+                      case 2 -> TweakConfig.showFps;
+                      case 3 -> TweakConfig.weatherChanger;
+                      case 4 -> TweakConfig.timeChanger;
+                      case 6 -> TweakConfig.fogEnabled;
+                      case 7 -> TweakConfig.lowRes;
+                      case 8 -> TweakConfig.invRescale;
+                      default -> false;
+                  };
+              }
+
+              private void toggle(int i) {
+                  switch (i) {
+                      case 0 -> TweakConfig.fullbright = !TweakConfig.fullbright;
+                      case 1 -> TweakConfig.widescreen = !TweakConfig.widescreen;
+                      case 2 -> TweakConfig.showFps = !TweakConfig.showFps;
+                      case 3 -> TweakConfig.weatherChanger = !TweakConfig.weatherChanger;
+                      case 4 -> TweakConfig.timeChanger = !TweakConfig.timeChanger;
+                      case 6 -> TweakConfig.fogEnabled = !TweakConfig.fogEnabled;
+                      case 7 -> { TweakConfig.lowRes = !TweakConfig.lowRes; refreshResolution(); }
+                      case 8 -> TweakConfig.invRescale = !TweakConfig.invRescale;
+                  }
+              }
+
+              private void refreshResolution() {
+                  MinecraftClient.getInstance().onResolutionChanged();
+              }
+
+              @Override
+              public boolean mouseClicked(Click click, boolean doubled) {
+                  double mx = click.x();
+                  double my = click.y();
+                  int y = panelY + 26;
+                  int bx = bx();
+                  for (int i = 0; i < labels.length; i++) {
+                      if (mx >= panelX + 8 && mx <= panelX + 22 && my >= y && my <= y + ROW_H) {
+                          toggle(i);
+                          return true;
+                      }
+                      if (isSlider(i) && mx >= bx && mx <= bx + BW && my >= y && my <= y + ROW_H) {
+                          draggingRow = i;
+                          setSliderFromMouse(i, mx);
+                          return true;
+                      }
+                      if (i == 3 && mx >= bx && mx <= bx + BW && my >= y && my <= y + ROW_H) {
+                          TweakConfig.weatherType = (TweakConfig.weatherType + 1) % 3;
+                          return true;
+                      }
+                      y += ROW_H;
+                  }
+                  return super.mouseClicked(click, doubled);
+              }
+
+              @Override
+              public boolean mouseDragged(Click click, double dx, double dy) {
+                  if (draggingRow >= 0) {
+                      setSliderFromMouse(draggingRow, click.x());
+                      return true;
+                  }
+                  return super.mouseDragged(click, dx, dy);
+              }
+
+              @Override
+              public boolean mouseReleased(Click click) {
+                  if (draggingRow == 7 && TweakConfig.lowRes) refreshResolution();
+                  draggingRow = -1;
+                  return super.mouseReleased(click);
+              }
+
+              @Override
+              public boolean shouldPause() {
+                  return false;
+              }
+          }
+          EOF
+
+      - name: Build dengan Gradle
+        run: |
+          chmod +x ./gradlew
+          ./gradlew build --no-daemon
+
+      - name: Upload file jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: vizko-tweaks-jar
+          path: build/libs/*.jar
+          if-no-files-found: error
