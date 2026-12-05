@@ -492,7 +492,12 @@ jobs:
               @Override
               public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
                   ctx.fill(panelX, panelY, panelX + PANEL_W, panelY + panelH, PANEL_BG);
-                  ctx.drawBorder(panelX, panelY, PANEL_W, panelH, BORDER);
+
+                  // Garis tepi hijau (pengganti drawBorder)
+                  ctx.fill(panelX, panelY, panelX + PANEL_W, panelY + 1, BORDER);
+                  ctx.fill(panelX, panelY + panelH - 1, panelX + PANEL_W, panelY + panelH, BORDER);
+                  ctx.fill(panelX, panelY, panelX + 1, panelY + panelH, BORDER);
+                  ctx.fill(panelX + PANEL_W - 1, panelY, panelX + PANEL_W, panelY + panelH, BORDER);
 
                   ctx.fill(panelX + 6, panelY + 6, panelX + 100, panelY + 20, GREEN);
                   ctx.drawTextWithShadow(textRenderer, "Vizko Vico", panelX + 10, panelY + 10, TEXT);
