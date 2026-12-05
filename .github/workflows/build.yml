@@ -197,7 +197,6 @@ jobs:
           public class VizkoTweaksClient implements ClientModInitializer {
 
               private static KeyBinding openMenuKey;
-              private static boolean keyWasDown = false;
 
               @Override
               @SuppressWarnings("deprecation")
@@ -213,23 +212,12 @@ jobs:
                   ));
 
                   ClientTickEvents.END_CLIENT_TICK.register(client -> {
-                      // Buka menu
+                      // Keybind hanya untuk membuka menu. Menutup menu pakai Esc.
                       while (openMenuKey.wasPressed()) {
                           if (client.currentScreen == null) {
                               client.setScreen(new TweakScreen());
                           }
                       }
-
-                      // Tutup menu dengan keybind yang sama (deteksi tombol baru ditekan)
-                      boolean down = false;
-                      int code = KeyBindingHelper.getBoundKeyOf(openMenuKey).getCode();
-                      if (code != GLFW.GLFW_KEY_UNKNOWN) {
-                          down = GLFW.glfwGetKey(client.getWindow().getHandle(), code) == GLFW.GLFW_PRESS;
-                      }
-                      if (down && !keyWasDown && client.currentScreen instanceof TweakScreen screen) {
-                          screen.close();
-                      }
-                      keyWasDown = down;
 
                       applyTweaks(client);
                   });
@@ -428,11 +416,18 @@ jobs:
               private static final int BORDER = 0xFF1E7A1E;
               private static final int GREEN = 0xFF2E9E2E;
               private static final int GREEN_DARK = 0xFF1F6B1F;
+              private static final int CHECK_COLOR = 0xFF3DDC3D;
               private static final int TRACK = 0xFF222222;
               private static final int BOX = 0xFF333333;
               private static final int TEXT = 0xFFFFFFFF;
               private static final int BW = 76;
               private static final long FADE_MS = 180;
+
+              // Pixel tanda ceklis di dalam kotak 9x9
+              private static final int[][] CHECK = {
+                      {1, 4}, {2, 5}, {3, 6}, {4, 5}, {5, 4}, {6, 3}, {7, 2},
+                      {1, 5}, {2, 6}, {3, 7}, {4, 6}, {5, 5}, {6, 4}, {7, 3}
+              };
 
               // 0 Fullbright, 1 Widescreen, 2 FPS Counter, 3 Weather,
               // 4 Render Distance, 5 Fog, 6 FPS Limiter
@@ -450,8 +445,15 @@ jobs:
               private long closeTime = 0;
               private float alpha = 0f;
 
+              // Animasi ceklis (0 = hilang, 1 = tampil penuh)
+              private final float[] checkAnim = new float[7];
+              private long lastNano = 0;
+
               public TweakScreen() {
                   super(Text.literal("Vizko Tweaks"));
+                  for (int i = 0; i < checkAnim.length; i++) {
+                      checkAnim[i] = isOn(i) ? 1f : 0f;
+                  }
               }
 
               private int bx() { return panelX + PANEL_W - 84; }
@@ -466,10 +468,15 @@ jobs:
               }
 
               private int col(int argb) {
-                  int a = (int) (((argb >>> 24) & 0xFF) * alpha);
+                  return colMul(argb, 1f);
+              }
+
+              private int colMul(int argb, float mul) {
+                  int a = (int) (((argb >>> 24) & 0xFF) * alpha * mul);
                   return (a << 24) | (argb & 0x00FFFFFF);
               }
 
+              // Menutup menu: hanya lewat Esc (dipanggil oleh Screen), dengan fade out
               @Override
               public void close() {
                   if (!closing) {
@@ -490,11 +497,28 @@ jobs:
               public void renderBackground(DrawContext ctx, int mouseX, int mouseY, float delta) {
               }
 
+              private void updateCheckAnim() {
+                  long now = System.nanoTime();
+                  float dt = lastNano == 0 ? 0f : (now - lastNano) / 1_000_000_000f;
+                  lastNano = now;
+                  float step = dt / (FADE_MS / 1000f);
+                  for (int i = 0; i < checkAnim.length; i++) {
+                      float target = isOn(i) ? 1f : 0f;
+                      if (checkAnim[i] < target) {
+                          checkAnim[i] = Math.min(target, checkAnim[i] + step);
+                      } else if (checkAnim[i] > target) {
+                          checkAnim[i] = Math.max(target, checkAnim[i] - step);
+                      }
+                  }
+              }
+
               @Override
               public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
                   super.render(ctx, mouseX, mouseY, delta);
 
                   alpha = currentAlpha();
+                  updateCheckAnim();
+
                   if (closing && alpha <= 0f) {
                       super.close();
                       return;
@@ -523,11 +547,20 @@ jobs:
                           "Live FPS: (" + fps + ")", width / 2, panelY + panelH - 14, col(TEXT));
               }
 
+              private void drawCheckmark(DrawContext ctx, int x, int y, float progress) {
+                  int color = colMul(CHECK_COLOR, progress);
+                  for (int[] p : CHECK) {
+                      ctx.fill(x + p[0], y + p[1], x + p[0] + 1, y + p[1] + 1, color);
+                  }
+              }
+
               private void drawRow(DrawContext ctx, int idx, int y, int mx, int my) {
                   int x = panelX + 8;
 
+                  // Kotak centang + tanda ceklis beranimasi
                   ctx.fill(x, y + 4, x + 9, y + 13, col(BOX));
-                  if (isOn(idx)) ctx.fill(x + 2, y + 6, x + 7, y + 11, col(GREEN));
+                  float c = checkAnim[idx];
+                  if (c > 0.01f) drawCheckmark(ctx, x, y + 4, c);
 
                   ctx.drawTextWithShadow(textRenderer, labels[idx], x + 14, y + 5, col(TEXT));
 
